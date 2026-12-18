@@ -68,6 +68,51 @@ Date: "<date>"
 ---
 ```
 
+#### Metadata from headings
+
+If [`HEADING_METADATA`](https://docs.getpelican.com/en/latest/settings.html#settings/HEADING_METADATA)
+is set to `True` in `pelicanconf.py`, the title (and other metadata) may be
+taken from headings instead of the front-matter, as Pelican’s own Markdown
+reader does. The headings may be placed either before the front-matter (in the
+manner of a reStructuredText title followed by its field list) or right after
+it:
+
+```markdown
+# <post-title>
+
+---
+author: "<author-name>"
+date: "<date>"
+---
+
+The content…
+```
+
+```markdown
+---
+author: "<author-name>"
+date: "<date>"
+---
+
+# <post-title>
+
+The content…
+```
+
+Headings are mapped to metadata fields with Pelican’s
+[`HEADING_METADATA_MAP`](https://docs.getpelican.com/en/latest/settings.html#settings/HEADING_METADATA_MAP)
+and
+[`HEADING_METADATA_PATTERNS`](https://docs.getpelican.com/en/latest/settings.html#settings/HEADING_METADATA_PATTERNS)
+settings (by default `#` → `title`, `##` → `subtitle`, `###` → `summary`) and
+removed from the content to avoid duplication. Values in the front-matter take
+precedence.
+
+> ⚠️ **Note:** Unlike Pelican’s Markdown reader, which scans every line of the
+> file, only the uninterrupted run of headings at the very start of the content
+> is considered. Section headings further down in the body are therefore never
+> turned into metadata. To use only the first heading as the title, set
+> `HEADING_METADATA_MAP = {1: "title"}` and `HEADING_METADATA_PATTERNS = {}`.
+
 For more information on Pelican's default metadata format please visit the link below:
 
 - [Pelican’s default metadata format](https://docs.getpelican.com/en/stable/content.html#file-metadata)

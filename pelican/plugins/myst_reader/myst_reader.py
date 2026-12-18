@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import warnings
 from copy import deepcopy
 from enum import Enum
@@ -61,6 +62,21 @@ DEFAULT_MYST_SETTINGS = {
         # of the page.
         "myst.header",
     ],
+}
+
+# Fallbacks for Pelican's heading metadata settings, which only exist in Pelican's
+# default settings since 4.12. Values mirror Pelican's defaults.
+DEFAULT_HEADING_METADATA_MAP = {
+    1: "title",
+    2: "subtitle",
+    3: "summary",
+}
+DEFAULT_HEADING_METADATA_PATTERNS = {
+    "author": r"^###\s+Author[:\s]+(.+)$",
+    "date": r"^###\s+Date[:\s]+(.+)$",
+    "title": r"^#\s+(.+)$",
+    "subtitle": r"^##\s+(.+)$",
+    "summary": r"^###\s+(.+)$",
 }
 
 # List of implemented renderers.
@@ -223,13 +239,131 @@ class MySTReader(BaseReader):
         with pelican_open(source_path) as file_content:
             content = file_content
 
+        if not content:
+            raise MystReaderContentError("Could not find metadata. File is empty.")
+
+        # Extract metadata from leading headings (Pelican's HEADING_METADATA) and
+        # remove these headings from the content to avoid duplicating them.
+        heading_metadata = {}
+        if self.settings.get("HEADING_METADATA", False):
+            heading_metadata, content = self._extract_heading_metadata(content)
+
         # Retrieve HTML content and the renderer used.
         output, renderer = self._create_html(source_path, content)
 
         # Retrieve metadata with the same configuration as the renderer.
-        metadata = self._extract_metadata(content, renderer)
+        metadata = self._extract_metadata(content, renderer, heading_metadata)
 
         return output, metadata
+
+    def _heading_metadata_field(self, level: int, text: str) -> tuple[str, str] | None:
+        """Return the metadata field and value a heading maps to, if any.
+
+        Follows Pelican's rules: custom ``HEADING_METADATA_PATTERNS`` are tried
+        first against the heading normalised to its ATX form (``## text``), then
+        ``HEADING_METADATA_MAP`` is consulted.
+        """
+        patterns = self.settings.get(
+            "HEADING_METADATA_PATTERNS", DEFAULT_HEADING_METADATA_PATTERNS
+        )
+        heading_map = self.settings.get(
+            "HEADING_METADATA_MAP", DEFAULT_HEADING_METADATA_MAP
+        )
+
+        line = f"{'#' * level} {text}"
+        for field_name, pattern in (patterns or {}).items():
+            if match := re.match(pattern, line):
+                return field_name, match.group(1).strip()
+
+        if field_name := (heading_map or {}).get(level):
+            return field_name, text
+
+        return None
+
+    def _strip_leading_headings(
+        self, content: str, found: dict[str, str]
+    ) -> tuple[str, bool]:
+        """Move leading headings of ``content`` into ``found``.
+
+        Only the uninterrupted run of top-level headings at the very start of the
+        document, or immediately after its front-matter, is considered, so that
+        section headings in the body are never mistaken for metadata. The run
+        stops at the first heading which does not map to a metadata field or
+        which maps to a field already found.
+
+        Returns the new content and whether anything was removed.
+        """
+        tokens = self._run_myst_to_tokens(content, self._tokenizer_renderer())
+        # Only block tokens at the top level, opening tags or self-contained ones.
+        blocks = [
+            (i, tok)
+            for i, tok in enumerate(tokens)
+            if tok.level == 0 and tok.nesting >= 0
+        ]
+        if blocks and blocks[0][1].type == "front_matter":
+            blocks = blocks[1:]
+
+        lines_to_remove = set()
+        for i, tok in blocks:
+            if tok.type != "heading_open" or not tok.map:
+                break
+            level = int(tok.tag[1:])
+            text = tokens[i + 1].content.strip()
+            mapped = self._heading_metadata_field(level, text)
+            if mapped is None or mapped[0] in found:
+                break
+            field_name, value = mapped
+            found[field_name] = value
+            lines_to_remove.update(range(*tok.map))
+
+        if not lines_to_remove:
+            return content, False
+
+        lines = content.split("\n")
+        content = "\n".join(
+            line for num, line in enumerate(lines) if num not in lines_to_remove
+        )
+        return content, True
+
+    def _extract_heading_metadata(self, content: str) -> tuple[dict[str, str], str]:
+        """Extract metadata from leading headings, as Pelican's ``HEADING_METADATA``.
+
+        Two layouts are supported:
+
+        - headings placed first, followed by the YAML front-matter, in the manner
+          of reStructuredText's title followed by the docinfo field list::
+
+              # Title
+
+              ---
+              date: 2025-01-01
+              ---
+
+        - the YAML front-matter, followed by headings, as Pelican documents for
+          its own Markdown reader.
+
+        Only one of these places is used: in the former layout, headings after
+        the front-matter are ordinary section headings of the body.
+
+        Returns the metadata found and the content without these headings.
+        """
+        found: dict[str, str] = {}
+
+        content, removed = self._strip_leading_headings(content, found)
+        if removed:
+            # If the headings preceded the front-matter, it has to become the start
+            # of the document again to be recognised as such.
+            content = content.lstrip("\n")
+
+        return found, content
+
+    def _tokenizer_renderer(self) -> RENDERER:
+        """Return the renderer whose MyST configuration is used for tokenizing."""
+        if self.force_mdit:
+            return RENDERER.MDIT
+        if self.force_sphinx:
+            return RENDERER.SPHINX
+        return RENDERER.DOCUTILS
 
     def _create_html(self, source_path: str, content: str) -> tuple[str, RENDERER]:
         """Create HTML5 content."""
@@ -302,9 +436,17 @@ class MySTReader(BaseReader):
             str(tag) for tag in main.children if isinstance(tag, element.Tag)
         )
 
-    def _extract_metadata(self, content: str, renderer: RENDERER) -> dict[str, Any]:
-        """Extract metadata from MyST markdown content"""
-        if not content:
+    def _extract_metadata(
+        self,
+        content: str,
+        renderer: RENDERER,
+        heading_metadata: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Extract metadata from MyST markdown content
+
+        Metadata from the front-matter takes precedence over ``heading_metadata``.
+        """
+        if not content and not heading_metadata:
             raise MystReaderContentError("Could not find metadata. File is empty.")
 
         try:
@@ -315,7 +457,9 @@ class MySTReader(BaseReader):
             ) from err
         else:
             if myst_metadata is None:
-                raise MystReaderContentError("Invalid front-matter metadata.")
+                if not heading_metadata:
+                    raise MystReaderContentError("Invalid front-matter metadata.")
+                myst_metadata = {}
 
         for key in ["date", "modified", "Date", "Modified"]:
             try:
@@ -325,6 +469,8 @@ class MySTReader(BaseReader):
 
         # Parse MyST metadata and add it to Pelican
         metadata = self._process_metadata(myst_metadata)
+        if heading_metadata:
+            metadata = self._process_metadata(heading_metadata) | metadata
 
         # FIXME:
         #  if table_of_contents:
