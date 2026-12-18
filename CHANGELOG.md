@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Support Pelican’s `HEADING_METADATA`, `HEADING_METADATA_MAP` and `HEADING_METADATA_PATTERNS` settings: the title and other metadata can be taken from the leading headings of a document, placed either before or after the front-matter ([#48](https://github.com/ashwinvis/myst-reader/issues/48)).
+
 ## [2.0.0b0]
 
 First implmentation of the MDIT renderer.
