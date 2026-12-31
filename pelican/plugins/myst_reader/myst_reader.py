@@ -35,6 +35,10 @@ ENCODED_LINKS_TO_RAW_LINKS_MAP = {
     "%7Bstatic%7D": "{static}",
     "%7Battach%7D": "{attach}",
     "%7Bfilename%7D": "{filename}",
+    "%7Btag%7D": "{tag}",
+    "%7Bcategory%7D": "{category}",
+    "%7Bauthor%7D": "{author}",
+    "%7Bindex%7D": "{index}",
 }
 
 # Markdown variants supported in default files
@@ -245,9 +249,7 @@ class MySTReader(BaseReader):
             content, bib_files=bib_files, tempdir_suffix=stem
         )
 
-        # Replace all occurrences of %7Bstatic%7D to {static},
-        # %7Battach%7D to {attach} and %7Bfilename%7D to {filename}
-        # so that static links are resolvable by pelican
+        # Restore link markers so Pelican can resolve them.
         for encoded_str, raw_str in ENCODED_LINKS_TO_RAW_LINKS_MAP.items():
             output = output.replace(encoded_str, raw_str)
 
@@ -360,6 +362,7 @@ class MySTReader(BaseReader):
 
         The Sphinx renderer is automatically used if:
 
+        - the document contains Pelican link markers, or
         - any math extension is enabled, or
         - BibTeX files are found, or
         - user's settings force the use of Sphinx.
@@ -399,7 +402,7 @@ class MySTReader(BaseReader):
         elif self.mdit_settings["enable_extensions"].intersection(
             ("dollarmath", "amsmath")
         ) or any(
-            syntax in content for syntax in ("{filename}", "{static}", "{attach}")
+            marker in content for marker in ENCODED_LINKS_TO_RAW_LINKS_MAP.values()
         ):
             return call_sphinx_renderer(), RENDERER.SPHINX
         else:

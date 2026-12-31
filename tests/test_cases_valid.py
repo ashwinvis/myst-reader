@@ -209,6 +209,20 @@ def test_links():
     assert "2020-10-16 00:00:00" == str(metadata["date"])
 
 
+@pytest.mark.parametrize("force_mdit", [False, True])
+def test_pelican_link_markers(force_mdit, tmp_path):
+    targets = ["{tag}red", "{category}Fruits", "{author}Ada", "{index}"]
+    source = tmp_path / "links.md"
+    source.write_text(
+        "---\ntitle: Links\n---\n" + "\n".join(f"[link]({url})" for url in targets)
+    )
+    settings = pelican_get_settings(MYST_FORCE_MDIT=force_mdit)
+    output, _ = MySTReader(settings).read(source)
+
+    links = bs4.BeautifulSoup(output, "html.parser").find_all("a")
+    assert [link["href"] for link in links] == targets
+
+
 def test_images():
     """Check with images."""
 
